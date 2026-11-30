@@ -187,7 +187,14 @@ function ActiveView({ data, active, update }: { data: AppData; active: ActiveWor
   const now = useNow();
   const [restEnd, setRestEnd] = useState<number | null>(null);
   const fired = useRef(false);
-  const elapsed = (now - active.startedAt) / 1000;
+  const [clock, setClock] = useState(() => ({seconds: Math.max(0, Math.min(3600, (Date.now()-active.startedAt)/1000)), paused: false}));
+  const lastTick = useRef(Date.now());
+  useEffect(() => {
+    const tick = Date.now(), delta = (tick-lastTick.current)/1000;
+    lastTick.current=tick;
+    if (!clock.paused && delta < 5 && !document.hidden) setClock(v=>({...v,seconds:v.seconds+delta}));
+  }, [now,clock.paused]);
+  const elapsed = clock.seconds;
   const restLeft = restEnd ? (restEnd - now) / 1000 : 0;
 
   useEffect(() => {
@@ -244,7 +251,7 @@ function ActiveView({ data, active, update }: { data: AppData; active: ActiveWor
             <p className="text-xs uppercase tracking-wider text-muted-foreground">{PROGRAM[active.day].title} · {doneCount}/{all.length} sets</p>
             <p className={cn("font-display text-4xl font-extrabold tabular-nums", over ? "text-destructive" : "text-foreground")}>{fmt(elapsed)}<span className="text-lg text-muted-foreground"> / 60:00</span></p>
           </div>
-          <button onClick={finish} className="min-h-12 rounded-xl bg-secondary px-4 font-semibold">Finish</button>
+          <button onClick={()=>setClock(v=>({...v,paused:!v.paused}))} className="rounded-xl bg-secondary p-2">{clock.paused?"Resume":"Pause"}</button><button onClick={finish} className="min-h-12 rounded-xl bg-secondary px-4 font-semibold">Finish</button>
         </div>
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"><div className={cn("h-full", over ? "bg-destructive" : "bg-primary")} style={{ width: `${pct}%` }} /></div>
         <div className="mt-3 flex items-center gap-2">
@@ -267,7 +274,7 @@ function ActiveView({ data, active, update }: { data: AppData; active: ActiveWor
       </section>
 
       {active.exercises.map((e, i) => (
-        <ExerciseCard key={e.id + i} log={e} hint={suggest((data.customProgram?.[active.day] ?? PROGRAM[active.day].exercises).find(x => x.id === e.id) ?? { min: e.min, max: e.max, step: 2.5, sets:e.sets.length }, lastLog(data.sessions, e.id))} onSet={(si, p) => setLog("exercises", i, si, p)} onToggle={(si, d) => toggle("exercises", i, si, d)} />
+        <div key={e.id+i} className="space-y-1"><div className="flex justify-end gap-3 text-sm text-muted-foreground"><button disabled={i===0} onClick={()=>update(d=>{if(!d.active)return d;const es=[...d.active.exercises];[es[i-1],es[i]]=[es[i],es[i-1]];return {...d,active:{...d.active,exercises:es}}})}>↑ Move</button><button onClick={()=>{const name=prompt("Replacement exercise name")?.trim();if(!name)return;const defs=Object.values(PROGRAM).flatMap(p=>p.exercises);const def=defs.find(x=>x.name.toLowerCase()===name.toLowerCase())??{id:"custom-"+name.toLowerCase().replace(/[^a-z0-9]+/g,"-"),name,sets:e.sets.length,min:e.min,max:e.max,step:2.5};const replacement=newWorkout(active.day,data.sessions,false,[def]).exercises[0]!;update(d=>{if(!d.active)return d;const es=[...d.active.exercises];if(es[i].sets.some(s=>s.done))es.splice(i+1,0,replacement);else es[i]=replacement;return {...d,active:{...d.active,exercises:es}}})}}>Swap</button></div><ExerciseCard key={e.id + i} log={e} hint={suggest((data.customProgram?.[active.day] ?? PROGRAM[active.day].exercises).find(x => x.id === e.id) ?? { min: e.min, max: e.max, step: 2.5, sets:e.sets.length }, lastLog(data.sessions, e.id))} onSet={(si, p) => setLog("exercises", i, si, p)} onToggle={(si, d) => toggle("exercises", i, si, d)} /></div>
       ))}
       {active.core && (
         <>
@@ -314,6 +321,7 @@ function ExerciseCard({ log, hint, bodyweight, onSet, onToggle }: {
             </button>
           </div>
         ))}
+        {log.sets.map((s,si)=>s.done && <label key={"rir"+si} className="flex items-center justify-between text-xs text-muted-foreground">Set {si+1} · reps left (optional)<select value={s.rir ?? ""} onChange={e=>onSet(si,{rir:e.target.value===""?undefined:Number(e.target.value)})} className="rounded-lg bg-muted p-2"><option value="">Not logged</option>{[0,1,2,3].map(n=><option key={n} value={n}>{n===3?"3+":n}</option>)}</select></label>)}
       </div>
     </section>
   );
