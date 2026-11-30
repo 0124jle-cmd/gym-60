@@ -55,6 +55,9 @@ export interface Session {
 export interface ActiveWorkout {
   day: DayKey;
   startedAt: number;
+  elapsedSec?: number;
+  paused?: boolean;
+  lastActivity?: number;
   core: boolean;
   exercises: ExerciseLog[];
   coreLogs: ExerciseLog[];
@@ -165,6 +168,8 @@ export function newWorkout(day: DayKey, sessions: Session[], core: boolean, prog
   return {
     day,
     startedAt: Date.now(),
+    elapsedSec: 0,
+    lastActivity: Date.now(),
     core,
     exercises: program.map(mk),
     coreLogs: CORE.map(mk),
@@ -182,3 +187,23 @@ export const fmt = (sec: number) => {
   const s = Math.max(0, Math.floor(sec));
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 };
+export const LIBRARY: ExerciseDef[] = [...new Map([...Object.values(PROGRAM).flatMap(p=>p.exercises),...CORE,ex("Reverse Pec Deck",3,12,20),ex("Pec Deck",3,10,15),ex("Shoulder Press",3,8,12),ex("Dumbbell Row",3,8,12),ex("Cable Row",3,8,12),ex("Leg Extension",3,10,15)].map(e=>[e.id,e])).values()];
+export function stagnation(sessions: Session[], id:string): boolean {
+ const logs=[...sessions].sort((a,b)=>b.date.localeCompare(a.date)).flatMap(s=>s.exercises.filter(e=>e.id===id&&e.sets.length>0&&e.sets.every(x=>x.done&&x.w.trim()!==""&&Number(x.r)>0))).slice(0,3);
+ if(logs.length!==3)return false;
+ const first=logs[0]; if(!logs.every(l=>l.sets.length===first.sets.length&&l.sets.every((s,i)=>s.w===first.sets[i].w)))return false;
+ const totals=logs.map(l=>l.sets.reduce((n,s)=>n+Number(s.r),0));return totals[0]<=totals[1]&&totals[1]<=totals[2];
+}
+export function muscleGroup(id:string):string {
+ if(/triceps|dips/.test(id))return "Triceps";
+ if(/curl/.test(id)&&!/leg/.test(id))return "Biceps";
+ if(/chest|pec-deck/.test(id)&&!/reverse/.test(id))return "Chest";
+ if(/row|pulldown/.test(id))return "Back";
+ if(/lateral|shoulder|rear-delt|reverse-pec/.test(id))return "Shoulders";
+ if(/shrug/.test(id))return "Traps";
+ if(/leg-press|hack-squat|leg-extension/.test(id))return "Quads";
+ if(/leg-curl|deadlift/.test(id))return "Posterior chain";
+ if(/calf/.test(id))return "Calves";
+ if(/crunch|dead-bugs/.test(id))return "Core";
+ return "Other";
+}
