@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {defaultData,workoutPlans,suggest,newWorkout,isAppData} from '../src/lib/gym.ts';
+const def={id:'lat-pulldown',name:'Lat Pulldown',sets:3,min:8,max:12,step:2.5};
+const log=(reps)=>({...def,sets:reps.map(r=>({w:'57.5',r:String(r),done:r>0}))});
+test('incomplete sets do not trigger weight increase',()=>assert.equal(suggest(def,log([12,12,0])).weight,57.5));
+test('one more rep target',()=>assert.deepEqual(suggest(def,log([10,10,9])).targets,[10,10,10]));
+test('complete sets progress',()=>assert.equal(suggest(def,log([12,12,12])).weight,60));
+test('new session never marks sets complete',()=>assert.ok(newWorkout('mon',[],false,[def]).exercises[0].sets.every(s=>!s.done)));
+test('legacy data remains valid and opt-in preserves history',()=>{const d=defaultData();d.sessions.push({id:'synthetic',day:'mon',date:'2026-01-01',durationSec:60,exercises:[log([10,10,9])]});assert.ok(isAppData(d));assert.equal(workoutPlans(d).mon.exercises[1].id,'incline-chest-press');d.programmeAccepted=true;assert.equal(workoutPlans(d).mon.exercises[1].id,'low-row');assert.equal(d.sessions.length,1);});
