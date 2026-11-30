@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Dumbbell, LineChart, Database, Timer, Flame, Plus, Trash2, Download, Upload, ChevronDown, X } from "lucide-react";
 import {
   PROGRAM, CORE, type ExerciseDef, type AppData, type DayKey, type ExerciseLog, type ActiveWorkout, type BodyEntry,
-  LIBRARY, stagnation, muscleGroup, defaultData, loadData, saveData, newWorkout, todayKey, fmt, suggest, lastLog, isAppData,
+  LIBRARY, stagnation, muscleGroup, workoutPlans, defaultData, loadData, saveData, newWorkout, todayKey, fmt, suggest, lastLog, isAppData,
 } from "./lib/gym";
 import { cn } from "./lib/utils";
 
@@ -66,20 +66,21 @@ function Train({ data, update }: { data: AppData; update: (f: (d: AppData) => Ap
   const active = data.active;
 
   if (!active) {
-    const plan = { ...PROGRAM[day], title: data.workoutNames?.[day] ?? PROGRAM[day].title, exercises: data.customProgram?.[day] ?? PROGRAM[day].exercises };
+    const plans=workoutPlans(data); const selected=plans[day]?day:"mon"; const plan=plans[selected];
     return (
       <div className="space-y-4">
         <div className="grid grid-cols-3 gap-2 rounded-2xl bg-muted p-1">
-          {(Object.keys(PROGRAM) as DayKey[]).map((k) => (
-            <button key={k} onClick={() => { setDay(k); setEditing(false); }} className={cn("min-h-12 rounded-xl font-display text-lg font-bold uppercase", day === k ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>
-              {data.workoutNames?.[k] ?? PROGRAM[k].label}
+          {(Object.keys(plans) as DayKey[]).map((k) => (
+            <button key={k} onClick={() => { setDay(k); setEditing(false); }} className={cn("min-h-12 rounded-xl font-display text-lg font-bold uppercase", selected === k ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>
+              {plans[k].label}
             </button>
           ))}
         </div>
-        {editing ? <WorkoutEditor key={day} exercises={plan.exercises} onSave={(exercises) => { update(d => ({...d, customProgram: {...(d.customProgram ?? {mon: PROGRAM.mon.exercises, wed: PROGRAM.wed.exercises, fri: PROGRAM.fri.exercises}), [day]: exercises}})); setEditing(false); }} onCancel={() => setEditing(false)} /> : <WarmUp />}
+        <div className="flex flex-wrap gap-2"><button className="rounded-xl bg-secondary p-2" onClick={()=>{const name=prompt("New workout name")?.trim();if(!name)return;const id="workout-"+Date.now();update(d=>({...d,extraWorkouts:{...d.extraWorkouts,[id]:[{...LIBRARY[0]}]},workoutNames:{...d.workoutNames,[id]:name}}));setDay(id);setEditing(true)}}>+ Workout</button>{data.extraWorkouts?.[selected]&&<button className="rounded-xl bg-secondary p-2" onClick={()=>{if(!confirm("Delete this plan? History is retained."))return;update(d=>{const extraWorkouts={...d.extraWorkouts};delete extraWorkouts[selected];return {...d,extraWorkouts}});setDay("mon");setEditing(false)}}>Delete plan</button>}{data.sessions.length>0&&!data.programmeAccepted&&<button className="rounded-xl bg-primary p-2 text-primary-foreground" onClick={()=>{if(confirm("Use revised A/B/C defaults? Your custom plans and history stay saved."))update(d=>({...d,programmeAccepted:true}))}}>Use revised programme</button>}</div>
+        {editing ? <WorkoutEditor key={day} exercises={plan.exercises} onSave={(exercises) => { update(d => d.extraWorkouts?.[selected] ? {...d,extraWorkouts:{...d.extraWorkouts,[selected]:exercises}} : {...d,customProgram:{...d.customProgram,[selected]:exercises}}); setEditing(false); }} onCancel={() => setEditing(false)} /> : <WarmUp />}
         <section className="rounded-2xl border border-border bg-card p-4">
           <div className="flex items-center justify-between"><h2 className="font-display text-2xl font-bold uppercase">{plan.title}</h2><button className="rounded-xl bg-secondary px-3 py-2 text-sm font-semibold" onClick={() => setEditing(v => !v)}>{editing ? "Close editor" : "Edit workout"}</button></div>
-          <button className="mt-2 mr-4 text-sm text-primary" onClick={()=>{if(confirm("Restore default exercises for this workout?"))update(d=>({...d,customProgram:{...(d.customProgram??{mon:PROGRAM.mon.exercises,wed:PROGRAM.wed.exercises,fri:PROGRAM.fri.exercises}),[day]:PROGRAM[day].exercises}}))}}>Restore default</button><button className="mt-2 text-sm text-primary" onClick={() => { const name = prompt("Workout name", plan.title)?.trim(); if(name) update(d=>({...d,workoutNames:{...d.workoutNames,[day]:name}})); }}>Rename workout</button>
+          <button className="mt-2 mr-4 text-sm text-primary" disabled={!PROGRAM[selected]} onClick={()=>{if(confirm("Restore default exercises for this workout?"))update(d=>({...d,customProgram:{...(d.customProgram??{mon:PROGRAM.mon.exercises,wed:PROGRAM.wed.exercises,fri:PROGRAM.fri.exercises}),[selected]:PROGRAM[selected].exercises}}))}}>Restore default</button><button className="mt-2 text-sm text-primary" onClick={() => { const name = prompt("Workout name", plan.title)?.trim(); if(name) update(d=>({...d,workoutNames:{...d.workoutNames,[selected]:name}})); }}>Rename workout</button>
           <ul className="mt-3 divide-y divide-border">
             {plan.exercises.map((e) => {
               const s = suggest(e, lastLog(data.sessions, e.id));
@@ -98,7 +99,7 @@ function Train({ data, update }: { data: AppData; update: (f: (d: AppData) => Ap
           <span><span className="font-semibold">Add core finisher</span><br /><span className="text-sm text-muted-foreground">Dead bugs + reverse crunch, 2 sets each</span></span>
           <input type="checkbox" checked={core} onChange={(e) => setCore(e.target.checked)} className="h-6 w-6 accent-primary" />
         </label>
-        <button disabled={editing} onClick={() => update((d) => ({ ...d, active: newWorkout(day, d.sessions, core, d.customProgram?.[day] ?? PROGRAM[day].exercises) }))} className="shadow-glow min-h-16 w-full rounded-2xl bg-primary font-display text-2xl font-extrabold uppercase text-primary-foreground active:scale-[0.98]">
+        <button disabled={editing} onClick={() => update((d) => ({ ...d, active: newWorkout(selected, d.sessions, core, plan.exercises) }))} className="shadow-glow min-h-16 w-full rounded-2xl bg-primary font-display text-2xl font-extrabold uppercase text-primary-foreground active:scale-[0.98]">
           Start {plan.title}
         </button>
       </div>
@@ -223,7 +224,7 @@ function ActiveView({ data, active, update }: { data: AppData; active: ActiveWor
     const patch: Partial<typeof s> = { done };
     if (done && (!s.r || Number(s.r) <= 0)) return;
     setLog(key, i, si, patch);
-    if (done) { const e = active[key][i]!; const def = (data.customProgram?.[active.day] ?? PROGRAM[active.day].exercises).find(x=>x.id===e.id); startRest(def?.rest ?? (/hack-squat|leg-press|romanian-deadlift/.test(e.id)?150:/press|row|pulldown|dips/.test(e.id)?120:75)); }
+    if (done) { const e = active[key][i]!; const def = (workoutPlans(data)[active.day]?.exercises ?? []).find(x=>x.id===e.id); startRest(def?.rest ?? (/hack-squat|leg-press|romanian-deadlift/.test(e.id)?150:/press|row|pulldown|dips/.test(e.id)?120:75)); }
   };
 
   const all = [...active.exercises, ...(active.core ? active.coreLogs : [])].flatMap((e) => e.sets);
@@ -251,7 +252,7 @@ function ActiveView({ data, active, update }: { data: AppData; active: ActiveWor
       <section className="sticky top-[calc(max(env(safe-area-inset-top),0.75rem)+3.25rem)] z-20 rounded-2xl border border-border bg-card/95 p-4 backdrop-blur">
         <div className="flex items-center justify-between">
           <div>
-            <p className="text-xs uppercase tracking-wider text-muted-foreground">{data.workoutNames?.[active.day] ?? PROGRAM[active.day].title} · {doneCount}/{all.length} sets</p>
+            <p className="text-xs uppercase tracking-wider text-muted-foreground">{data.workoutNames?.[active.day] ?? PROGRAM[active.day]?.title ?? "Workout"} · {doneCount}/{all.length} sets</p>
             <p className={cn("font-display text-4xl font-extrabold tabular-nums", over ? "text-destructive" : "text-foreground")}>{fmt(elapsed)}<span className="text-lg text-muted-foreground"> / 60:00</span></p>
           </div>
           <button onClick={()=>setClock(v=>({...v,paused:!v.paused}))} className="rounded-xl bg-secondary p-2">{clock.paused?"Resume":"Pause"}</button><button onClick={finish} className="min-h-12 rounded-xl bg-secondary px-4 font-semibold">Finish</button>
@@ -287,6 +288,7 @@ function ActiveView({ data, active, update }: { data: AppData; active: ActiveWor
           ))}
         </>
       )}
+      <select aria-label="Switch workout" value="" onChange={ev=>{const id=ev.target.value;const plan=workoutPlans(data)[id];if(!plan||!confirm("Switch remaining exercises? Completed sets are retained."))return;update(d=>{if(!d.active)return d;const kept=d.active.exercises.filter(e=>e.sets.some(s=>s.done));const fresh=newWorkout(id,d.sessions,false,plan.exercises).exercises.filter(e=>!kept.some(k=>k.id===e.id));return {...d,active:{...d.active,day:id,exercises:[...kept,...fresh]}}})}} className="w-full rounded-xl bg-muted p-3"><option value="">Switch remaining workout</option>{Object.entries(workoutPlans(data)).filter(([id])=>id!==active.day).map(([id,p])=><option key={id} value={id}>{p.title}</option>)}</select>
       <select aria-label="Add exercise to session" value="" onChange={ev=>{const def=LIBRARY.find(e=>e.id===ev.target.value);if(def)update(d=>d.active?({...d,active:{...d.active,exercises:[...d.active.exercises,newWorkout(d.active.day,d.sessions,false,[def]).exercises[0]!]}}):d)}} className="w-full rounded-xl bg-muted p-3"><option value="">Add exercise to this session</option>{LIBRARY.filter(e=>!active.exercises.some(x=>x.id===e.id)).map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select>
       {!active.core && (
         <button onClick={() => update((d) => d.active ? ({ ...d, active: { ...d.active, core: true } }) : d)} className="flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-border text-muted-foreground">
@@ -369,10 +371,10 @@ function Progress({ data, update }: { data: AppData; update: (f: (d: AppData) =>
   const allEx = useMemo(() => {
     const m = new Map<string, string>();
     Object.values(PROGRAM).forEach((p) => p.exercises.forEach((e) => m.set(e.id, e.name)));
-    Object.values(data.customProgram ?? {}).forEach((es) => es.forEach((e) => m.set(e.id, e.name)));
+    Object.values({...data.customProgram,...data.extraWorkouts}).forEach((es) => es.forEach((e) => m.set(e.id, e.name)));
     data.sessions.forEach((session) => session.exercises.forEach((e) => { if (!m.has(e.id)) m.set(e.id, e.name); }));
     return [...m];
-  }, [data.customProgram, data.sessions]);
+  }, [data.customProgram, data.extraWorkouts, data.sessions]);
   const [exId, setExId] = useState(allEx[0]![0]);
 
   const body = [...data.body].sort((a, b) => a.date.localeCompare(b.date));
@@ -423,7 +425,7 @@ function Progress({ data, update }: { data: AppData; update: (f: (d: AppData) =>
           {sessions.slice().reverse().map((s) => (
             <li key={s.id} className="flex items-center justify-between py-3">
               <div>
-                <p className="font-semibold">{PROGRAM[s.day].title} · {new Date(s.date).toLocaleDateString()}</p>
+                <p className="font-semibold">{data.workoutNames?.[s.day] ?? PROGRAM[s.day]?.title ?? "Custom workout"} · {new Date(s.date).toLocaleDateString()}</p>
                 <p className="text-sm text-muted-foreground">{fmt(s.durationSec)} · {s.exercises.flatMap((e) => e.sets).filter((x) => x.done).length} sets</p>
               </div>
               <button aria-label="Delete workout" onClick={() => confirm("Delete this workout?") && update((d) => ({ ...d, sessions: d.sessions.filter((x) => x.id !== s.id) }))} className="flex h-12 w-12 items-center justify-center text-muted-foreground"><Trash2 className="h-5 w-5" /></button>
