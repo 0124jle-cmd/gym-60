@@ -23,12 +23,19 @@ class BuildHandler(SimpleHTTPRequestHandler):
             self.send_error(404)
             return
         self.path = self.path.removeprefix("/gym-60")
-        if self.path == "/sw.js" and self.version == 2:
-            source = (Path(self.directory) / "sw.js").read_bytes().replace(
-                b'const cacheName = prefix + ', b'const cacheName = prefix + "update:" + '
-            )
+        if self.version == 2 and self.path in ("/sw.js", "/", "/index.html"):
+            if self.path == "/sw.js":
+                source = (Path(self.directory) / "sw.js").read_bytes().replace(
+                    b'const cacheName = prefix + ', b'const cacheName = prefix + "update:" + '
+                )
+                content_type = "application/javascript"
+            else:
+                source = (Path(self.directory) / "index.html").read_bytes().replace(
+                    b"<title>GYM 60</title>", b"<title>GYM 60 updated</title>"
+                )
+                content_type = "text/html"
             self.send_response(200)
-            self.send_header("Content-Type", "application/javascript")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(source)))
             self.end_headers()
             self.wfile.write(source)
@@ -100,8 +107,13 @@ def run(browser, base_url, device, directory):
     exercise.get_by_role("button", name="Mark set 1 done").click()
     exercise.get_by_text("Set 1 · reps left (optional)").locator("select").select_option("2")
     page.get_by_role("button", name="+15", exact=True).click()
+    page.get_by_role("button", name="Progress", exact=True).click()
+    page.get_by_role("button", name="Train", exact=True).click()
     page.reload()
     expect(page.get_by_role("button", name="+15", exact=True)).to_be_visible()
+    page.clock.install()
+    page.clock.fast_forward(136_000)
+    expect(page.get_by_text("Rest complete", exact=True)).to_be_visible()
     expect(exercise.get_by_label("Set 2 weight")).to_have_value("37.5")
     page.get_by_text("Low Row options", exact=True).click()
     page.get_by_role("button", name="Add set", exact=True).click()
@@ -117,6 +129,11 @@ def run(browser, base_url, device, directory):
     page.get_by_role("button", name="Pause", exact=True).click()
     page.reload()
     expect(page.get_by_role("button", name="Resume", exact=True)).to_be_visible()
+    before = page.evaluate("JSON.parse(localStorage.getItem('gym60:v1')).active.elapsedSec")
+    page.clock.fast_forward(8 * 60 * 60 * 1000)
+    page.reload()
+    expect(page.get_by_text("Session recovered after inactivity.", exact=False)).to_be_visible()
+    assert page.evaluate("JSON.parse(localStorage.getItem('gym60:v1')).active.elapsedSec") == before
 
     page.evaluate("navigator.serviceWorker.ready")
     page.wait_for_function("navigator.serviceWorker.controller !== null")
@@ -142,6 +159,7 @@ def run(browser, base_url, device, directory):
     context.set_offline(True)
     updated.reload(wait_until="domcontentloaded")
     expect(updated.get_by_role("heading", name="GYM 60", exact=True)).to_be_visible()
+    expect(updated).to_have_title("GYM 60 updated")
     assert json.loads(updated.evaluate("localStorage.getItem('gym60:v1')"))["sessions"] == local["sessions"]
     assert not errors, errors
     context.close()
