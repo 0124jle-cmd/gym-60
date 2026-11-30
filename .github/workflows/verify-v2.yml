@@ -1,0 +1,16 @@
+name: Verify Gym60
+on:
+  pull_request:
+  push:
+    branches: [gym60-v2]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install
+      - run: npm run build
+      - run: node --experimental-strip-types --test tests/gym.test.mjs
