@@ -66,19 +66,20 @@ function Train({ data, update }: { data: AppData; update: (f: (d: AppData) => Ap
   const active = data.active;
 
   if (!active) {
-    const plan = { ...PROGRAM[day], exercises: data.customProgram?.[day] ?? PROGRAM[day].exercises };
+    const plan = { ...PROGRAM[day], title: data.workoutNames?.[day] ?? PROGRAM[day].title, exercises: data.customProgram?.[day] ?? PROGRAM[day].exercises };
     return (
       <div className="space-y-4">
         <div className="grid grid-cols-3 gap-2 rounded-2xl bg-muted p-1">
           {(Object.keys(PROGRAM) as DayKey[]).map((k) => (
             <button key={k} onClick={() => { setDay(k); setEditing(false); }} className={cn("min-h-12 rounded-xl font-display text-lg font-bold uppercase", day === k ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>
-              {PROGRAM[k].label}
+              {data.workoutNames?.[k] ?? PROGRAM[k].label}
             </button>
           ))}
         </div>
         {editing ? <WorkoutEditor key={day} exercises={plan.exercises} onSave={(exercises) => { update(d => ({...d, customProgram: {...(d.customProgram ?? {mon: PROGRAM.mon.exercises, wed: PROGRAM.wed.exercises, fri: PROGRAM.fri.exercises}), [day]: exercises}})); setEditing(false); }} onCancel={() => setEditing(false)} /> : <WarmUp />}
         <section className="rounded-2xl border border-border bg-card p-4">
           <div className="flex items-center justify-between"><h2 className="font-display text-2xl font-bold uppercase">{plan.title}</h2><button className="rounded-xl bg-secondary px-3 py-2 text-sm font-semibold" onClick={() => setEditing(v => !v)}>{editing ? "Close editor" : "Edit workout"}</button></div>
+          <button className="mt-2 text-sm text-primary" onClick={() => { const name = prompt("Workout name", plan.title)?.trim(); if(name) update(d=>({...d,workoutNames:{...d.workoutNames,[day]:name}})); }}>Rename workout</button>
           <ul className="mt-3 divide-y divide-border">
             {plan.exercises.map((e) => {
               const s = suggest(e, lastLog(data.sessions, e.id));
@@ -116,7 +117,7 @@ function WorkoutEditor({ exercises, onSave, onCancel }: { exercises: ExerciseDef
     if (j < 0 || j >= v.length) return v;
     const next = [...v]; [next[i],next[j]] = [next[j],next[i]]; return next;
   });
-  const valid = draft.length > 0 && draft.every(e => e.name.trim() && Number.isInteger(e.sets) && e.sets >= 1 && e.sets <= 12 && Number.isInteger(e.min) && e.min >= 1 && Number.isInteger(e.max) && e.max >= e.min && e.max <= 100 && Number.isFinite(e.step) && e.step >= 0);
+  const valid = draft.length > 0 && draft.every(e => e.name.trim() && Number.isInteger(e.sets) && e.sets >= 1 && e.sets <= 12 && Number.isInteger(e.min) && e.min >= 1 && Number.isInteger(e.max) && e.max >= e.min && e.max <= 100 && Number.isFinite(e.step) && e.step >= 0 && (e.rest === undefined || (Number.isFinite(e.rest) && e.rest >= 0 && e.rest <= 600)));
   return <section className="space-y-3 rounded-2xl border border-primary bg-card p-4">
     <h2 className="font-display text-xl font-bold uppercase">Edit exercises</h2>
     <p className="text-xs text-muted-foreground">Changes apply to future workouts. Previous sessions stay saved.</p>
@@ -128,7 +129,7 @@ function WorkoutEditor({ exercises, onSave, onCancel }: { exercises: ExerciseDef
         <button aria-label="Remove exercise" onClick={() => setDraft(v => v.filter((_,j)=>j!==i))} className="text-destructive"><Trash2 className="h-5 w-5"/></button>
       </div>
       <div className="grid grid-cols-4 gap-2">
-        {([["Sets","sets"],["Min reps","min"],["Max reps","max"],["Step kg","step"]] as const).map(([label,key]) => <label key={key} className="text-xs text-muted-foreground">{label}<input type="number" min={key==="step"?0:1} step={key==="step"?"0.5":"1"} className="mt-1 w-full rounded-lg bg-muted p-2 text-foreground" value={e[key]} onChange={ev => patch(i,{[key]:Number(ev.target.value)})}/></label>)}
+        {([["Sets","sets"],["Min reps","min"],["Max reps","max"],["Step kg","step"],["Rest sec","rest"]] as const).map(([label,key]) => <label key={key} className="text-xs text-muted-foreground">{label}<input type="number" min={key==="step"?0:1} step={key==="step"?"0.5":"1"} className="mt-1 w-full rounded-lg bg-muted p-2 text-foreground" value={e[key] ?? ""} onChange={ev => patch(i,{[key]:Number(ev.target.value)})}/></label>)}
       </div>
     </div>)}
     <button className="w-full rounded-xl border border-dashed border-border p-3 font-semibold" onClick={() => setDraft(v => [...v,{id:"custom-"+Date.now()+"-"+v.length,name:"New exercise",sets:3,min:8,max:12,step:2.5}])}><Plus className="mr-1 inline h-4 w-4"/>Add exercise</button>
@@ -202,7 +203,7 @@ function ActiveView({ data, active, update }: { data: AppData; active: ActiveWor
   const setLog = (key: "exercises" | "coreLogs", i: number, si: number, patch: Partial<ExerciseLog["sets"][number]>) =>
     update((d) => {
       if (!d.active) return d;
-      const list = d.active[key].map((e, ei) => ei !== i ? e : { ...e, sets: e.sets.map((s, j) => (j === si ? { ...s, ...patch } : s)) });
+      const list = d.active[key].map((e, ei) => ei !== i ? e : { ...e, sets: e.sets.map((s, j) => (j === si ? { ...s, ...patch, ...(patch.w !== undefined && si > 0 ? {manualWeight:true} : {}) } : si === 0 && patch.w !== undefined && !s.done && !s.manualWeight ? {...s,w:patch.w} : s)) });
       return { ...d, active: { ...d.active, [key]: list } };
     });
 
@@ -210,9 +211,9 @@ function ActiveView({ data, active, update }: { data: AppData; active: ActiveWor
     const s = active[key][i]?.sets[si];
     if (!s) return;
     const patch: Partial<typeof s> = { done };
-    if (done && !s.r) patch.r = String(active[key][i]!.max);
+    if (done && (!s.r || Number(s.r) <= 0)) return;
     setLog(key, i, si, patch);
-    if (done) startRest(data.restDefault);
+    if (done) { const e = active[key][i]!; const def = (data.customProgram?.[active.day] ?? PROGRAM[active.day].exercises).find(x=>x.id===e.id); startRest(def?.rest ?? (/hack-squat|leg-press|romanian-deadlift/.test(e.id)?150:/press|row|pulldown|dips/.test(e.id)?120:75)); }
   };
 
   const all = [...active.exercises, ...(active.core ? active.coreLogs : [])].flatMap((e) => e.sets);
@@ -266,7 +267,7 @@ function ActiveView({ data, active, update }: { data: AppData; active: ActiveWor
       </section>
 
       {active.exercises.map((e, i) => (
-        <ExerciseCard key={e.id + i} log={e} hint={suggest((data.customProgram?.[active.day] ?? PROGRAM[active.day].exercises).find(x => x.id === e.id) ?? { min: e.min, max: e.max, step: 2.5 }, lastLog(data.sessions, e.id))} onSet={(si, p) => setLog("exercises", i, si, p)} onToggle={(si, d) => toggle("exercises", i, si, d)} />
+        <ExerciseCard key={e.id + i} log={e} hint={suggest((data.customProgram?.[active.day] ?? PROGRAM[active.day].exercises).find(x => x.id === e.id) ?? { min: e.min, max: e.max, step: 2.5, sets:e.sets.length }, lastLog(data.sessions, e.id))} onSet={(si, p) => setLog("exercises", i, si, p)} onToggle={(si, d) => toggle("exercises", i, si, d)} />
       ))}
       {active.core && (
         <>
@@ -298,6 +299,7 @@ function ExerciseCard({ log, hint, bodyweight, onSet, onToggle }: {
         <span className="shrink-0 text-sm text-muted-foreground">{log.sets.length}×{log.min}-{log.max}</span>
       </div>
       <p className={cn("mt-1 text-sm", hint.kind === "up" ? "text-primary" : hint.kind === "hold" ? "text-warning" : "text-muted-foreground")}>{hint.text}</p>
+      {hint.targets && <p className="mt-2 text-sm text-primary">Suggested reps: {hint.targets.join(" / ")}</p>}
       <div className="mt-3 space-y-2">
         <div className="grid grid-cols-[2rem_1fr_1fr_3.5rem] gap-2 px-1 text-xs uppercase tracking-wider text-muted-foreground">
           <span>Set</span><span>{bodyweight ? "Extra kg" : "kg"}</span><span>Reps</span><span />
@@ -306,7 +308,7 @@ function ExerciseCard({ log, hint, bodyweight, onSet, onToggle }: {
           <div key={si} className="grid grid-cols-[2rem_1fr_1fr_3.5rem] items-center gap-2">
             <span className="text-center font-display text-xl font-bold text-muted-foreground">{si + 1}</span>
             <input inputMode="decimal" type="number" step="0.5" value={s.w} placeholder={bodyweight ? "BW" : "kg"} onChange={(e) => onSet(si, { w: e.target.value })} className={cn("h-14 w-full rounded-xl border border-input bg-background px-3 text-center text-lg font-semibold", s.done && "opacity-70")} />
-            <input inputMode="numeric" type="number" value={s.r} placeholder={`${log.min}-${log.max}`} onChange={(e) => onSet(si, { r: e.target.value })} className={cn("h-14 w-full rounded-xl border border-input bg-background px-3 text-center text-lg font-semibold", s.done && "opacity-70")} />
+            <input inputMode="numeric" type="number" value={s.r} placeholder={hint.targets?.[si] != null ? String(hint.targets[si]) : `${log.min}-${log.max}`} onChange={(e) => onSet(si, { r: e.target.value })} className={cn("h-14 w-full rounded-xl border border-input bg-background px-3 text-center text-lg font-semibold", s.done && "opacity-70")} />
             <button aria-label={`Mark set ${si + 1} done`} onClick={() => onToggle(si, !s.done)} className={cn("flex h-14 w-14 items-center justify-center rounded-xl border-2 transition", s.done ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground")}>
               <Check className="h-7 w-7" strokeWidth={3} />
             </button>
