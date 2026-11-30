@@ -8,6 +8,7 @@ export interface ExerciseDef {
   max: number;
   /** kg increment when progressing */
   step: number;
+  rest?: number;
 }
 
 const ex = (name: string, sets: number, min: number, max: number, step = 2.5): ExerciseDef => ({
@@ -20,43 +21,9 @@ const ex = (name: string, sets: number, min: number, max: number, step = 2.5): E
 });
 
 export const PROGRAM: Record<DayKey, { label: string; title: string; exercises: ExerciseDef[] }> = {
-  mon: {
-    label: "Mon",
-    title: "Monday",
-    exercises: [
-      ex("Chest Press", 3, 8, 12),
-      ex("Incline Chest Press", 3, 8, 12),
-      ex("Low Row", 3, 8, 12),
-      ex("Leg Press", 3, 10, 12, 5),
-      ex("Lateral Raises", 3, 12, 15, 1),
-      ex("Dumbbell Shrugs", 2, 10, 15, 2),
-      ex("Seated Dips", 3, 10, 15),
-    ],
-  },
-  wed: {
-    label: "Wed",
-    title: "Wednesday",
-    exercises: [
-      ex("Hack Squat", 3, 8, 12, 5),
-      ex("Lat Pulldown", 3, 8, 12),
-      ex("T-Bar Row", 3, 8, 12),
-      ex("Leg Curl", 3, 10, 15),
-      ex("Reverse Pec Deck", 3, 12, 15),
-      ex("Hammer Curls", 2, 10, 12, 1),
-    ],
-  },
-  fri: {
-    label: "Fri",
-    title: "Friday",
-    exercises: [
-      ex("Incline Chest Press", 3, 8, 12),
-      ex("Pec Deck", 3, 10, 15),
-      ex("Shoulder Press", 2, 8, 12),
-      ex("Lat Pulldown", 3, 8, 12),
-      ex("Lateral Raises", 3, 12, 15, 1),
-      ex("Dumbbell Shrugs", 2, 10, 15, 2),
-    ],
-  },
+mon:{label:"A",title:"Workout A",exercises:[ex("Chest Press",3,8,12),ex("Low Row",3,8,12),ex("Leg Press",3,10,12,5),ex("Incline Chest Press",2,8,12),ex("Lateral Raises",3,12,20,1),ex("Seated Dips",3,10,15),ex("Cable Crunch",2,12,15)]},
+wed:{label:"B",title:"Workout B",exercises:[ex("Hack Squat",3,8,12,5),ex("Lat Pulldown",3,8,12),ex("T-Bar Row",3,8,12),ex("Leg Curl",3,10,15),ex("Cable Rear Delt Fly",2,12,20),ex("Hammer Curls",3,10,12,1),ex("Calf Raises",3,12,20)]},
+fri:{label:"C",title:"Workout C",exercises:[ex("Incline Chest Press",3,8,12),ex("Romanian Deadlift",3,8,12,5),ex("Lat Pulldown",3,8,12),ex("Lateral Raises",3,12,20,1),ex("Dumbbell Shrugs",3,10,15,2),ex("Cable Triceps Pushdown",2,10,15),ex("Supinated Biceps Curls",2,10,15,1)]}
 };
 
 export const CORE: ExerciseDef[] = [
@@ -68,6 +35,8 @@ export interface SetEntry {
   w: string;
   r: string;
   done: boolean;
+  manualWeight?: boolean;
+  rir?: number;
 }
 export interface ExerciseLog {
   id: string;
@@ -102,6 +71,7 @@ export interface AppData {
   body: BodyEntry[];
   active: ActiveWorkout | null;
   restDefault: number;
+  workoutNames?: Partial<Record<DayKey,string>>;
   customProgram?: Record<DayKey, ExerciseDef[]>;
 }
 
@@ -153,6 +123,7 @@ export function lastLog(sessions: Session[], exId: string): ExerciseLog | undefi
 export interface Suggestion {
   weight: number | null;
   text: string;
+  targets?: number[];
   kind: "up" | "hold" | "reps" | "new";
 }
 
@@ -160,20 +131,23 @@ export interface Suggestion {
  * Double progression: reach the top of the rep range on every set, then add weight.
  * Any set below the minimum → hold the weight. Otherwise → add reps at same weight.
  */
-export function suggest(def: Pick<ExerciseDef, "min" | "max" | "step">, last?: ExerciseLog): Suggestion {
-  const done = last?.sets.filter((s) => s.done && Number(s.w) >= 0 && Number(s.r) > 0) ?? [];
+export function suggest(def: Pick<ExerciseDef, "min" | "max" | "step"> & { sets?: number }, last?: ExerciseLog): Suggestion {
+  const done = last?.sets.filter((s) => s.done && s.w.trim() !== "" && Number(s.w) >= 0 && Number(s.r) > 0) ?? [];
   if (!done.length) return { weight: null, kind: "new", text: "First time: pick a weight you can lift with good form for the rep range." };
   const w = Math.max(...done.map((s) => Number(s.w)));
   const top = done.filter((s) => Number(s.w) === w);
   const reps = top.map((s) => Number(s.r));
-  if (def.step > 0 && reps.every((r) => r >= def.max) && top.length >= done.length) {
+  if (def.step > 0 && reps.every((r) => r >= def.max) && top.length === (def.sets ?? last?.sets.length) && top.length === done.length && top.every(s => s.rir === undefined || s.rir >= 1)) {
     const nw = Math.round((w + def.step) * 10) / 10;
     return { weight: nw, kind: "up", text: `Hit ${def.max} reps on all sets — try ${nw} kg.` };
   }
   if (reps.some((r) => r < def.min)) {
     return { weight: w, kind: "hold", text: `Below ${def.min} reps last time — stay at ${w} kg and build reps.` };
   }
-  return { weight: w, kind: "reps", text: `Stay at ${w} kg and aim for +1 rep per set (up to ${def.max}).` };
+  const targets = reps.map(r => Math.min(r, def.max));
+  let i = targets.length - 1; while (i >= 0 && targets[i] >= def.max) i--;
+  if (i >= 0) targets[i] += 1;
+  return { weight: w, kind: "reps", targets, text: `Stay at ${w} kg. Aim for one more good rep overall.` };
 }
 
 export function newWorkout(day: DayKey, sessions: Session[], core: boolean, program = PROGRAM[day].exercises): ActiveWorkout {
