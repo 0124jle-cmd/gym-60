@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Dumbbell, LineChart, Database, Timer, Flame, Plus, Trash2, Download, Upload, ChevronDown, X } from "lucide-react";
 import {
   PROGRAM, CORE, type ExerciseDef, type AppData, type DayKey, type ExerciseLog, type ActiveWorkout, type BodyEntry,
-  defaultData, loadData, saveData, newWorkout, todayKey, fmt, suggest, lastLog, isAppData,
+  LIBRARY, stagnation, muscleGroup, defaultData, loadData, saveData, newWorkout, todayKey, fmt, suggest, lastLog, isAppData,
 } from "./lib/gym";
 import { cn } from "./lib/utils";
 
@@ -111,6 +111,7 @@ function Train({ data, update }: { data: AppData; update: (f: (d: AppData) => Ap
 
 function WorkoutEditor({ exercises, onSave, onCancel }: { exercises: ExerciseDef[]; onSave: (v: ExerciseDef[]) => void; onCancel: () => void }) {
   const [draft, setDraft] = useState<ExerciseDef[]>(() => exercises.map(e => ({...e})));
+  const [libraryId,setLibraryId]=useState("");
   const patch = (i: number, p: Partial<ExerciseDef>) => setDraft(v => v.map((e,j) => i === j ? {...e,...p} : e));
   const move = (i: number, delta: number) => setDraft(v => {
     const j = i + delta;
@@ -132,6 +133,7 @@ function WorkoutEditor({ exercises, onSave, onCancel }: { exercises: ExerciseDef
         {([["Sets","sets"],["Min reps","min"],["Max reps","max"],["Step kg","step"],["Rest sec","rest"]] as const).map(([label,key]) => <label key={key} className="text-xs text-muted-foreground">{label}<input type="number" min={key==="step"?0:1} step={key==="step"?"0.5":"1"} className="mt-1 w-full rounded-lg bg-muted p-2 text-foreground" value={e[key] ?? ""} onChange={ev => patch(i,{[key]:Number(ev.target.value)})}/></label>)}
       </div>
     </div>)}
+    <select aria-label="Exercise library" value={libraryId} onChange={ev=>{const def=LIBRARY.find(e=>e.id===ev.target.value);if(def&&!draft.some(e=>e.id===def.id))setDraft(v=>[...v,{...def}]);setLibraryId("");}} className="w-full rounded-xl bg-muted p-3"><option value="">Add from exercise library</option>{LIBRARY.filter(e=>!draft.some(d=>d.id===e.id)).map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select>
     <button className="w-full rounded-xl border border-dashed border-border p-3 font-semibold" onClick={() => setDraft(v => [...v,{id:"custom-"+Date.now()+"-"+v.length,name:"New exercise",sets:3,min:8,max:12,step:2.5}])}><Plus className="mr-1 inline h-4 w-4"/>Add exercise</button>
     <div className="flex gap-2">
       <button className="flex-1 rounded-xl bg-secondary p-3 font-semibold" onClick={onCancel}>Cancel</button>
@@ -187,13 +189,14 @@ function ActiveView({ data, active, update }: { data: AppData; active: ActiveWor
   const now = useNow();
   const [restEnd, setRestEnd] = useState<number | null>(null);
   const fired = useRef(false);
-  const [clock, setClock] = useState(() => ({seconds: Math.max(0, Math.min(3600, (Date.now()-active.startedAt)/1000)), paused: false}));
+  const [clock, setClock] = useState(() => ({seconds: active.elapsedSec ?? 0, paused: active.paused || Date.now()-(active.lastActivity ?? active.startedAt)>1800000}));
   const lastTick = useRef(Date.now());
   useEffect(() => {
     const tick = Date.now(), delta = (tick-lastTick.current)/1000;
     lastTick.current=tick;
     if (!clock.paused && delta < 5 && !document.hidden) setClock(v=>({...v,seconds:v.seconds+delta}));
   }, [now,clock.paused]);
+  useEffect(()=>{ update(d=>d.active?({...d,active:{...d.active,elapsedSec:clock.seconds,paused:clock.paused,lastActivity:Date.now()}}):d); },[Math.floor(clock.seconds/5),clock.paused]);
   const elapsed = clock.seconds;
   const restLeft = restEnd ? (restEnd - now) / 1000 : 0;
 
@@ -248,7 +251,7 @@ function ActiveView({ data, active, update }: { data: AppData; active: ActiveWor
       <section className="sticky top-[calc(max(env(safe-area-inset-top),0.75rem)+3.25rem)] z-20 rounded-2xl border border-border bg-card/95 p-4 backdrop-blur">
         <div className="flex items-center justify-between">
           <div>
-            <p className="text-xs uppercase tracking-wider text-muted-foreground">{PROGRAM[active.day].title} · {doneCount}/{all.length} sets</p>
+            <p className="text-xs uppercase tracking-wider text-muted-foreground">{data.workoutNames?.[active.day] ?? PROGRAM[active.day].title} · {doneCount}/{all.length} sets</p>
             <p className={cn("font-display text-4xl font-extrabold tabular-nums", over ? "text-destructive" : "text-foreground")}>{fmt(elapsed)}<span className="text-lg text-muted-foreground"> / 60:00</span></p>
           </div>
           <button onClick={()=>setClock(v=>({...v,paused:!v.paused}))} className="rounded-xl bg-secondary p-2">{clock.paused?"Resume":"Pause"}</button><button onClick={finish} className="min-h-12 rounded-xl bg-secondary px-4 font-semibold">Finish</button>
@@ -274,7 +277,7 @@ function ActiveView({ data, active, update }: { data: AppData; active: ActiveWor
       </section>
 
       {active.exercises.map((e, i) => (
-        <div key={e.id+i} className="space-y-1"><div className="flex justify-end gap-3 text-sm text-muted-foreground"><button disabled={i===0} onClick={()=>update(d=>{if(!d.active)return d;const es=[...d.active.exercises];[es[i-1],es[i]]=[es[i],es[i-1]];return {...d,active:{...d.active,exercises:es}}})}>↑ Move</button><button onClick={()=>{const name=prompt("Replacement exercise name")?.trim();if(!name)return;const defs=Object.values(PROGRAM).flatMap(p=>p.exercises);const def=defs.find(x=>x.name.toLowerCase()===name.toLowerCase())??{id:"custom-"+name.toLowerCase().replace(/[^a-z0-9]+/g,"-"),name,sets:e.sets.length,min:e.min,max:e.max,step:2.5};const replacement=newWorkout(active.day,data.sessions,false,[def]).exercises[0]!;update(d=>{if(!d.active)return d;const es=[...d.active.exercises];if(es[i].sets.some(s=>s.done))es.splice(i+1,0,replacement);else es[i]=replacement;return {...d,active:{...d.active,exercises:es}}})}}>Swap</button></div><ExerciseCard key={e.id + i} log={e} hint={suggest((data.customProgram?.[active.day] ?? PROGRAM[active.day].exercises).find(x => x.id === e.id) ?? { min: e.min, max: e.max, step: 2.5, sets:e.sets.length }, lastLog(data.sessions, e.id))} onSet={(si, p) => setLog("exercises", i, si, p)} onToggle={(si, d) => toggle("exercises", i, si, d)} /></div>
+        <div key={e.id+i} className="space-y-1"><div className="flex justify-end gap-3 text-sm text-muted-foreground"><button disabled={i===0} onClick={()=>update(d=>{if(!d.active)return d;const es=[...d.active.exercises];[es[i-1],es[i]]=[es[i],es[i-1]];return {...d,active:{...d.active,exercises:es}}})}>↑ Move</button><button onClick={()=>{const name=prompt("Replacement exercise name")?.trim();if(!name)return;const defs=LIBRARY;const def=defs.find(x=>x.name.toLowerCase()===name.toLowerCase())??{id:"custom-"+name.toLowerCase().replace(/[^a-z0-9]+/g,"-"),name,sets:e.sets.length,min:e.min,max:e.max,step:2.5};const replacement=newWorkout(active.day,data.sessions,false,[def]).exercises[0]!;update(d=>{if(!d.active)return d;const es=[...d.active.exercises];if(es[i].sets.some(s=>s.done))es.splice(i+1,0,replacement);else es[i]=replacement;return {...d,active:{...d.active,exercises:es}}})}}>Swap</button><button onClick={()=>update(d=>{if(!d.active||d.active.exercises[i].sets.some(s=>s.done))return d;return {...d,active:{...d.active,exercises:d.active.exercises.filter((_,j)=>j!==i)}}})} disabled={e.sets.some(s=>s.done)}>Remove</button></div>{stagnation(data.sessions,e.id)&&<p className="text-xs text-warning">Three comparable sessions without rep progress. Maintain weight, check recovery and technique.</p>}<ExerciseCard key={e.id + i} log={e} hint={suggest((data.customProgram?.[active.day] ?? PROGRAM[active.day].exercises).find(x => x.id === e.id) ?? { min: e.min, max: e.max, step: 2.5, sets:e.sets.length }, lastLog(data.sessions, e.id))} onSet={(si, p) => setLog("exercises", i, si, p)} onToggle={(si, d) => toggle("exercises", i, si, d)} /></div>
       ))}
       {active.core && (
         <>
@@ -284,6 +287,7 @@ function ActiveView({ data, active, update }: { data: AppData; active: ActiveWor
           ))}
         </>
       )}
+      <select aria-label="Add exercise to session" value="" onChange={ev=>{const def=LIBRARY.find(e=>e.id===ev.target.value);if(def)update(d=>d.active?({...d,active:{...d.active,exercises:[...d.active.exercises,newWorkout(d.active.day,d.sessions,false,[def]).exercises[0]!]}}):d)}} className="w-full rounded-xl bg-muted p-3"><option value="">Add exercise to this session</option>{LIBRARY.filter(e=>!active.exercises.some(x=>x.id===e.id)).map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select>
       {!active.core && (
         <button onClick={() => update((d) => d.active ? ({ ...d, active: { ...d.active, core: true } }) : d)} className="flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-border text-muted-foreground">
           <Plus className="h-5 w-5" />Add core finisher
@@ -403,6 +407,7 @@ function Progress({ data, update }: { data: AppData; update: (f: (d: AppData) =>
         </div>
         <button onClick={addBody} className="mt-2 min-h-14 w-full rounded-xl bg-primary font-semibold text-primary-foreground">Save today</button>
       </section>
+      <section className={card}><h3 className="mb-2 font-semibold">Training balance · last 7 days</h3>{["Chest","Back","Shoulders","Traps","Biceps","Triceps","Quads","Posterior chain","Calves","Core","Other"].map(group=>{const count=sessions.filter(s=>Date.now()-Date.parse(s.date)<604800000).flatMap(s=>s.exercises).filter(e=>muscleGroup(e.id)===group).reduce((n,e)=>n+e.sets.filter(s=>s.done).length,0);return <div key={group} className="flex justify-between py-1 text-sm"><span>{group}</span><span>{count} direct sets</span></div>})}<p className="text-xs text-muted-foreground">Primary muscle classification only; secondary work not counted.</p></section>
       <section className={card}><h3 className="mb-2 font-semibold">Body weight</h3><Chart unit=" kg" points={body.filter((b) => b.weight).map((b) => ({ x: shortDate(b.date), y: b.weight! }))} /></section>
       <section className={card}><h3 className="mb-2 font-semibold">Waist</h3><Chart unit=" cm" points={body.filter((b) => b.waist).map((b) => ({ x: shortDate(b.date), y: b.waist! }))} /></section>
       <section className={card}>
