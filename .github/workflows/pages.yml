@@ -11,6 +11,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      index_sha: ${{ steps.release.outputs.index_sha }}
+      worker_sha: ${{ steps.release.outputs.worker_sha }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,6 +21,11 @@ jobs:
           node-version: 22
       - run: npm ci --no-audit --no-fund
       - run: npm run build
+      - name: Record release checksums
+        id: release
+        run: |
+          echo "index_sha=$(sha256sum dist/index.html | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          echo "worker_sha=$(sha256sum dist/sw.js | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:
@@ -34,3 +42,27 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+      - name: Verify the published release
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          INDEX_SHA: ${{ needs.build.outputs.index_sha }}
+          WORKER_SHA: ${{ needs.build.outputs.worker_sha }}
+        run: |
+          base_url="${PAGE_URL%/}"
+          test -n "$base_url"
+          verify_file() {
+            local path="$1" expected="$2" target="$RUNNER_TEMP/gym60-published"
+            curl --fail --silent --show-error --location --max-time 10 \
+              "$base_url/$path?release=$GITHUB_SHA" --output "$target" &&
+              printf '%s  %s\n' "$expected" "$target" | sha256sum --check --status
+          }
+          for attempt in {1..8}; do
+            if verify_file "" "$INDEX_SHA" && verify_file sw.js "$WORKER_SHA"; then
+              echo "GitHub Pages is serving the HTML and service worker built from $GITHUB_SHA."
+              exit 0
+            fi
+            echo "Waiting for the new release to reach GitHub Pages (attempt $attempt)."
+            sleep 10
+          done
+          echo "::error::The public HTML or service worker did not match this build."
+          exit 1
