@@ -1,4 +1,4 @@
-export type DayKey = "mon" | "wed" | "fri";
+export type DayKey = string;
 
 export interface ExerciseDef {
   id: string;
@@ -24,6 +24,46 @@ export const PROGRAM: Record<DayKey, { label: string; title: string; exercises: 
 mon:{label:"A",title:"Workout A",exercises:[ex("Chest Press",3,8,12),ex("Low Row",3,8,12),ex("Leg Press",3,10,12,5),ex("Incline Chest Press",2,8,12),ex("Lateral Raises",3,12,20,1),ex("Seated Dips",3,10,15),ex("Cable Crunch",2,12,15)]},
 wed:{label:"B",title:"Workout B",exercises:[ex("Hack Squat",3,8,12,5),ex("Lat Pulldown",3,8,12),ex("T-Bar Row",3,8,12),ex("Leg Curl",3,10,15),ex("Cable Rear Delt Fly",2,12,20),ex("Hammer Curls",3,10,12,1),ex("Calf Raises",3,12,20)]},
 fri:{label:"C",title:"Workout C",exercises:[ex("Incline Chest Press",3,8,12),ex("Romanian Deadlift",3,8,12,5),ex("Lat Pulldown",3,8,12),ex("Lateral Raises",3,12,20,1),ex("Dumbbell Shrugs",3,10,15,2),ex("Cable Triceps Pushdown",2,10,15),ex("Supinated Biceps Curls",2,10,15,1)]}
+};
+
+export const LEGACY_PROGRAM: Record<DayKey, { label: string; title: string; exercises: ExerciseDef[] }> = {
+  mon: {
+    label: "Mon",
+    title: "Monday",
+    exercises: [
+      ex("Chest Press", 3, 8, 12),
+      ex("Incline Chest Press", 3, 8, 12),
+      ex("Low Row", 3, 8, 12),
+      ex("Leg Press", 3, 10, 12, 5),
+      ex("Lateral Raises", 3, 12, 15, 1),
+      ex("Dumbbell Shrugs", 2, 10, 15, 2),
+      ex("Seated Dips", 3, 10, 15),
+    ],
+  },
+  wed: {
+    label: "Wed",
+    title: "Wednesday",
+    exercises: [
+      ex("Hack Squat", 3, 8, 12, 5),
+      ex("Lat Pulldown", 3, 8, 12),
+      ex("T-Bar Row", 3, 8, 12),
+      ex("Leg Curl", 3, 10, 15),
+      ex("Reverse Pec Deck", 3, 12, 15),
+      ex("Hammer Curls", 2, 10, 12, 1),
+    ],
+  },
+  fri: {
+    label: "Fri",
+    title: "Friday",
+    exercises: [
+      ex("Incline Chest Press", 3, 8, 12),
+      ex("Pec Deck", 3, 10, 15),
+      ex("Shoulder Press", 2, 8, 12),
+      ex("Lat Pulldown", 3, 8, 12),
+      ex("Lateral Raises", 3, 12, 15, 1),
+      ex("Dumbbell Shrugs", 2, 10, 15, 2),
+    ],
+  },
 };
 
 export const CORE: ExerciseDef[] = [
@@ -74,6 +114,8 @@ export interface AppData {
   body: BodyEntry[];
   active: ActiveWorkout | null;
   restDefault: number;
+  extraWorkouts?: Record<string, ExerciseDef[]>;
+  programmeAccepted?: boolean;
   workoutNames?: Partial<Record<DayKey,string>>;
   customProgram?: Record<DayKey, ExerciseDef[]>;
 }
@@ -153,7 +195,7 @@ export function suggest(def: Pick<ExerciseDef, "min" | "max" | "step"> & { sets?
   return { weight: w, kind: "reps", targets, text: `Stay at ${w} kg. Aim for one more good rep overall.` };
 }
 
-export function newWorkout(day: DayKey, sessions: Session[], core: boolean, program = PROGRAM[day].exercises): ActiveWorkout {
+export function newWorkout(day: DayKey, sessions: Session[], core: boolean, program = PROGRAM[day]?.exercises ?? []): ActiveWorkout {
   const mk = (d: ExerciseDef): ExerciseLog => {
     const s = suggest(d, lastLog(sessions, d.id));
     const w = s.weight != null ? String(s.weight) : "";
@@ -206,4 +248,11 @@ export function muscleGroup(id:string):string {
  if(/calf/.test(id))return "Calves";
  if(/crunch|dead-bugs/.test(id))return "Core";
  return "Other";
+}
+
+export function workoutPlans(d: AppData): Record<string,{label:string;title:string;exercises:ExerciseDef[]}> {
+ const base = d.programmeAccepted || !d.sessions.length ? PROGRAM : LEGACY_PROGRAM;
+ const result = Object.fromEntries(Object.entries(base).map(([id,p])=>[id,{...p,label:d.workoutNames?.[id]??PROGRAM[id].label,title:d.workoutNames?.[id]??PROGRAM[id].title,exercises:d.customProgram?.[id]??p.exercises}]));
+ for(const [id,exercises] of Object.entries(d.extraWorkouts??{}))result[id]={label:d.workoutNames?.[id]??"Custom",title:d.workoutNames?.[id]??"Custom",exercises};
+ return result;
 }
